@@ -1,0 +1,78 @@
+# ──────────────────────────────────────────────────────────────────────────────
+# File: .github/workflows/ci-orchestrator.yml
+# Place this in the App-1abc-DOTORI repository.
+#
+# Triggers automatically when a PR merges into "develop".
+# Waits for the Snapshot Workflow to succeed, then drives the entire
+# downstream pipeline via the CI/CD Orchestrator JAR.
+# ──────────────────────────────────────────────────────────────────────────────
+
+name: CI/CD Orchestrator
+
+on:
+  pull_request:
+    branches: [ develop ]
+    types: [ closed ]   # fires on both merge and close; we filter below
+
+  # Allow manual trigger with a custom timestamp
+  workflow_dispatch:
+    inputs:
+      trigger_time:
+        description: 'ISO-8601 timestamp — treat runs after this as the target (default: now)'
+        required: false
+        default: ''
+
+jobs:
+  orchestrate:
+    # Only run when a PR is actually MERGED (not just closed)
+    if: github.event.pull_request.merged == true || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout orchestrator repo
+        uses: actions/checkout@v4
+
+      # ── Build the Orchestrator JAR ───────────────────────────────────────
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Build orchestrator JAR
+        working-directory: ./ci-orchestrator   # adjust if your JAR lives elsewhere
+        run: mvn -B package -DskipTests
+
+      # ── Run the Orchestrator ─────────────────────────────────────────────
+      - name: Run CI/CD Orchestrator
+        env:
+          GITHUB_TOKEN: ${{ secrets.ORCHESTRATOR_GITHUB_TOKEN }}
+          HARNESS_API_KEY: ${{ secrets.HARNESS_API_KEY }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+        run: |
+          # Capture the merge timestamp so we look for runs AFTER this moment
+          TRIGGER_TIME="${{ github.event.pull_request.merged_at }}"
+          if [ -z "$TRIGGER_TIME" ]; then
+            # workflow_dispatch fallback
+            TRIGGER_TIME="${{ github.event.inputs.trigger_time }}"
+          fi
+          if [ -z "$TRIGGER_TIME" ]; then
+            TRIGGER_TIME=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          fi
+
+          echo "Trigger time: $TRIGGER_TIME"
+
+          java -jar ./ci-orchestrator/target/ci-orchestrator-1.0.0.jar \
+               ./ci-orchestrator/config.yaml \
+               "$TRIGGER_TIME"
+
+      - name: Upload orchestration report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: orchestrator-report
+          path: orchestrator-report.txt
+          if-no-files-found: ignore

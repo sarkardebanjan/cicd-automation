@@ -1,0 +1,94 @@
+# ============================================================
+#  CI/CD Orchestrator Configuration
+# ============================================================
+
+github:
+  token: "${GITHUB_TOKEN}"           # PAT with repo + actions scopes
+  org: "your-github-org"             # GitHub org or user name
+  apiBaseUrl: "https://api.github.com"
+
+harness:
+  apiKey: "${HARNESS_API_KEY}"       # Harness API key
+  accountId: "your-harness-account-id"
+  orgId: "your-harness-org-id"
+  projectId: "your-harness-project-id"
+  apiBaseUrl: "https://app.harness.io"
+
+# ── Source Repository (App-1abc-DOTORI) ──────────────────────
+sourceRepo:
+  name: "App-1abc-DOTORI"
+  branch: "develop"
+  snapshotWorkflowName: "Snapshot Workflow"  # Exact name in GitHub Actions
+  # Regex to extract the version string from the "Publish" step log
+  # Capture group 1 must be the version. Adjust to match your actual log output.
+  # Example log line:  "Published artifact version: 1.2.3-SNAPSHOT"
+  publishVersionRegex: "Published artifact version:\\s*([\\w.\\-]+)"
+  publishStepName: "Publish"                 # Exact step name in the workflow job
+
+# ── Downstream LH Repositories ──────────────────────────────
+lhRepos:
+  - name: "LH1"
+    branch: "develop"
+    gradlePropertiesPath: "gradle.properties"
+    # The key inside gradle.properties whose value will be updated
+    versionPropertyKey: "dotoriVersion"
+    snapshotWorkflowName: "Snapshot Workflow"
+    # Regex to extract image version from the "Publish Image" step log
+    # Example log line:  "Pushed image: myregistry/lh1:1.2.3-20240101"
+    publishImageVersionRegex: "Pushed image:\\s*[\\w./\\-]+:([\\w.\\-]+)"
+    publishImageStepName: "Publish Image"
+    harness:
+      pipelineId: "lh1_deploy_pipeline"
+      serviceId: "lh1_service"
+      environmentId: "dev"
+      # Optional: static input set identifiers
+      inputSetIds: []
+      # Optional: runtime inputs passed to Harness pipeline as key=value
+      runtimeInputs:
+        imageTag: ""    # Will be auto-filled with extracted image version
+
+  - name: "LH2"
+    branch: "develop"
+    gradlePropertiesPath: "gradle.properties"
+    versionPropertyKey: "dotoriVersion"
+    snapshotWorkflowName: "Snapshot Workflow"
+    publishImageVersionRegex: "Pushed image:\\s*[\\w./\\-]+:([\\w.\\-]+)"
+    publishImageStepName: "Publish Image"
+    harness:
+      pipelineId: "lh2_deploy_pipeline"
+      serviceId: "lh2_service"
+      environmentId: "dev"
+      inputSetIds: []
+      runtimeInputs:
+        imageTag: ""
+
+  # Add more LH repos following the same pattern...
+  # - name: "LH3"
+  #   ...
+
+# ── Polling / Timeout Settings ───────────────────────────────
+polling:
+  # How often to check workflow / deployment status (seconds)
+  intervalSeconds: 30
+  # Max time to wait for any single workflow run to complete (minutes)
+  workflowTimeoutMinutes: 60
+  # Max time to wait for all Harness deployments to complete (minutes)
+  deploymentTimeoutMinutes: 45
+  # Seconds to wait before first poll (let GitHub register the new run)
+  initialDelaySeconds: 15
+
+# ── Notification / Report Settings ───────────────────────────
+report:
+  # Print a detailed report to stdout at the end (always true)
+  printToConsole: true
+  # Optional: write report to a file
+  outputFilePath: "./orchestrator-report.txt"
+  # Optional: send report via email (requires SMTP config below)
+  sendEmail: false
+  emailTo: "team@example.com"
+  smtp:
+    host: "smtp.example.com"
+    port: 587
+    username: "${SMTP_USER}"
+    password: "${SMTP_PASS}"
+    fromAddress: "ci-bot@example.com"
